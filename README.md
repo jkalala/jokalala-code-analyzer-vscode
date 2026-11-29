@@ -11,6 +11,8 @@ This repository is a source snapshot of the VS Code extension. It is the public 
 - A JavaScript/TypeScript taint pass, comment suppression, and a workspace baseline, as described in `CHANGELOG.md` for 2.6.0.
 - A client for a separate local analyzer service (`/api/analyze/batch`), as described in `CHANGELOG.md` for 2.7.0. This repository does not contain that service or the Rust CLI.
 
+The archive checklist, including what is missing, is [`ARTIFACT.md`](ARTIFACT.md).
+
 ## What this snapshot is not
 
 Paper 1 reports CLI release files identified by SHA-256, SARIF counts, and a gate fixture. Those binaries and logs are not in this repository, and this extension version is not one of those files.
