@@ -376,13 +376,13 @@ export class IssuesTreeProvider
       item.description = `${scoreText} • ${issueCount} issues`
       item.iconPath = icon
       item.tooltip = this.buildFileTooltip(fileResult)
-      item.resourceUri = vscode.Uri.file(fileResult.filePath)
+      item.resourceUri = fileResult.uri ?? vscode.Uri.file(fileResult.filePath)
 
       // Add command to open file when clicked
       item.command = {
         command: 'vscode.open',
         title: 'Open File',
-        arguments: [vscode.Uri.file(fileResult.filePath)],
+        arguments: [item.resourceUri],
       }
 
       return item
@@ -461,20 +461,22 @@ export class IssuesTreeProvider
     item.tooltip = this.buildIssueTooltip(issue)
 
     // Add command to navigate to the issue location
-    if (filePath && issue.line) {
-      const targetUri = vscode.Uri.file(
-        path.isAbsolute(filePath)
-          ? filePath
+    const line = issue.line ?? issue.location?.startLine
+    const issuePath = filePath || issue.filePath
+    if ((issue.documentUri || issuePath) && line !== undefined) {
+      const targetUri = issue.documentUri ?? vscode.Uri.file(
+        path.isAbsolute(issuePath!)
+          ? issuePath!
           : path.join(
               vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '',
-              filePath
+              issuePath!
             )
       )
 
       item.command = {
         command: 'jokalala-code-analysis.goToIssue',
         title: 'Go to Issue',
-        arguments: [targetUri, issue.line, issue.column || 0],
+        arguments: [targetUri, line, issue.column ?? issue.location?.startColumn ?? 0],
       }
     }
 

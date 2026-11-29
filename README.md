@@ -42,4 +42,6 @@ pnpm run compile && pnpm run test:parity
 
 Install the built extension in VS Code, or package it with `pnpm run package`. Sign-in is optional and is only used for the cloud tier. On-save analysis uses the local tier. A project scan can call the local analyzer service when `jokalala.localEngine.enabled` is on. The service URL is accepted only on loopback.
 
+Analysis runs locally by default. To enable cloud analysis, set `jokalala.analysisTier` or `jokalala.cloudEnrichmentEnabled` in VS Code User Settings. Source uploads require a trusted workspace. Jokalala credentials are sent only to the official HTTPS service.
+
 Settings are listed in `package.json` and summarized in `docs/analyzer/LOCAL-TIER1.md`.

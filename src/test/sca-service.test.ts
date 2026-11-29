@@ -48,7 +48,7 @@ suite('SCAService — auth header precedence', () => {
     } as unknown as SecurityService
 
     const service = new SCAService(makeConfig('plaintext-key'), mockLogger, fakeAuth, fakeSecurity)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, 'Bearer jkl_signed_in_token')
   })
@@ -60,7 +60,7 @@ suite('SCAService — auth header precedence', () => {
     } as unknown as SecurityService
 
     const service = new SCAService(makeConfig('plaintext-key'), mockLogger, fakeAuth, fakeSecurity)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, 'Bearer secret-storage-key')
   })
@@ -70,21 +70,21 @@ suite('SCAService — auth header precedence', () => {
     const fakeSecurity = { getApiKeyWithFallback: async () => undefined } as unknown as SecurityService
 
     const service = new SCAService(makeConfig('plaintext-key'), mockLogger, fakeAuth, fakeSecurity)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, 'Bearer plaintext-key')
   })
 
   test('previously sent no Authorization header under any circumstance — now works with no auth services provided', async () => {
     const service = new SCAService(makeConfig('plaintext-key'), mockLogger)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, 'Bearer plaintext-key')
   })
 
   test('sends no Authorization header (not a crash) when truly nothing is configured', async () => {
     const service = new SCAService(makeConfig(''), mockLogger)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, undefined)
     // Content-Type/User-Agent should still be present regardless.

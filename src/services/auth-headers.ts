@@ -11,17 +11,21 @@
  * caused the 2.4.4 auth regression (see CHANGELOG 2.4.5).
  */
 
+import { isJokalalaCloudOrigin } from './cloud-upload-policy'
 import { AuthService } from './auth-service'
 import { SecurityService } from './security-service'
 
 export async function buildAuthHeaders(
   authService: AuthService | undefined,
   securityService: SecurityService | undefined,
-  settingsApiKey?: string
+  settingsApiKey: string | undefined,
+  endpoint: string
 ): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   }
+  if (!isJokalalaCloudOrigin(endpoint)) return headers
+
   const fromAuth = authService?.getAuthHeaders()
   if (fromAuth?.Authorization) {
     Object.assign(headers, fromAuth)

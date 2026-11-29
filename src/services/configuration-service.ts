@@ -34,7 +34,7 @@ const CONFIGURATION_SCHEMA: ConfigurationSchema = {
   },
   analysisTier: {
     type: 'string',
-    default: 'hybrid',
+    default: 'local',
     description: 'Execution tier: local, hybrid, or cloud',
     enum: ['local', 'hybrid', 'cloud'],
     required: true,

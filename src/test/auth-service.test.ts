@@ -76,13 +76,67 @@ suite('AuthService.handleAuthCallback', () => {
     } as any
   }
 
+  async function startSignIn(authService: AuthService): Promise<string> {
+    const original = vscode.env.openExternal
+    let state = ''
+    vscode.env.openExternal = async uri => {
+      state = new URLSearchParams(uri.query).get('state') ?? ''
+      return true
+    }
+    try {
+      await authService.signIn()
+    } finally {
+      vscode.env.openExternal = original
+    }
+    assert.ok(state)
+    return state
+  }
+
+  test('rejects unsolicited callbacks and mismatched state', async () => {
+    const authService = new AuthService(createMockContext())
+    const uri = vscode.Uri.parse(
+      `vscode://jokalala.jokalala-code-analysis/auth?token=jkl_pro_${'x'.repeat(40)}&state=invalid`
+    )
+    await authService.handleAuthCallback(uri)
+    assert.strictEqual(authService.isAuthenticated, false)
+    await startSignIn(authService)
+    await authService.handleAuthCallback(uri)
+    assert.strictEqual(authService.isAuthenticated, false)
+  })
+
+  test('requires local confirmation for a pending legacy callback', async () => {
+    const authService = new AuthService(createMockContext())
+    await startSignIn(authService)
+    const uri = vscode.Uri.parse(
+      `vscode://jokalala.jokalala-code-analysis/auth?token=jkl_pro_${'y'.repeat(40)}`
+    )
+    await authService.handleAuthCallback(uri)
+    assert.strictEqual(authService.isAuthenticated, false)
+  })
+
+  test('rejects an expired sign-in request', async () => {
+    const authService = new AuthService(createMockContext())
+    const state = await startSignIn(authService)
+    const originalNow = Date.now
+    Date.now = () => originalNow() + 6 * 60_000
+    try {
+      await authService.handleAuthCallback(vscode.Uri.parse(
+        `vscode://jokalala.jokalala-code-analysis/auth?token=jkl_pro_${'y'.repeat(40)}&state=${state}`
+      ))
+      assert.strictEqual(authService.isAuthenticated, false)
+    } finally {
+      Date.now = originalNow
+    }
+  })
+
   test('stores a valid jkl_ token and marks the session authenticated', async () => {
     const context = createMockContext()
     const authService = new AuthService(context)
 
     const token = 'jkl_pro_' + 'b'.repeat(40)
+    const state = await startSignIn(authService)
     const uri = vscode.Uri.parse(
-      `vscode://jokalala.jokalala-code-analysis/auth?token=${token}&userId=user-123`
+      `vscode://jokalala.jokalala-code-analysis/auth?token=${token}&userId=user-123&state=${state}`
     )
 
     await authService.handleAuthCallback(uri)
@@ -90,14 +144,19 @@ suite('AuthService.handleAuthCallback', () => {
     assert.strictEqual(authService.isAuthenticated, true)
     assert.strictEqual(authService.token, token)
     assert.strictEqual(await context.secrets.get('jokalala.auth.token'), token)
+    await authService.handleAuthCallback(vscode.Uri.parse(
+      `vscode://jokalala.jokalala-code-analysis/auth?token=jkl_pro_${'z'.repeat(40)}&state=${state}`
+    ))
+    assert.strictEqual(authService.token, token)
   })
 
   test('rejects a malformed token and does not authenticate', async () => {
     const context = createMockContext()
     const authService = new AuthService(context)
 
+    const state = await startSignIn(authService)
     const uri = vscode.Uri.parse(
-      'vscode://jokalala.jokalala-code-analysis/auth?token=not-a-real-token&userId=user-123'
+      `vscode://jokalala.jokalala-code-analysis/auth?token=not-a-real-token&userId=user-123&state=${state}`
     )
 
     await authService.handleAuthCallback(uri)
@@ -110,8 +169,9 @@ suite('AuthService.handleAuthCallback', () => {
     const context = createMockContext()
     const authService = new AuthService(context)
 
+    const state = await startSignIn(authService)
     const uri = vscode.Uri.parse(
-      'vscode://jokalala.jokalala-code-analysis/auth?userId=user-123'
+      `vscode://jokalala.jokalala-code-analysis/auth?userId=user-123&state=${state}`
     )
 
     await authService.handleAuthCallback(uri)
@@ -124,8 +184,9 @@ suite('AuthService.handleAuthCallback', () => {
     const authService = new AuthService(context)
 
     const token = 'jkl_pro_' + 'c'.repeat(40)
+    const state = await startSignIn(authService)
     const uri = vscode.Uri.parse(
-      `vscode://jokalala.jokalala-code-analysis/auth?token=${token}&userId=<script>alert(1)</script>`
+      `vscode://jokalala.jokalala-code-analysis/auth?token=${token}&userId=<script>alert(1)</script>&state=${state}`
     )
 
     await authService.handleAuthCallback(uri)
@@ -171,11 +232,8 @@ suite('AuthService session lifecycle', () => {
     const context = createMockContext()
     const authService = new AuthService(context)
     const token = 'jkl_pro_' + 'e'.repeat(40)
-    await authService.handleAuthCallback(
-      vscode.Uri.parse(
-        `vscode://jokalala.jokalala-code-analysis/auth?token=${token}`
-      )
-    )
+    await context.secrets.store('jokalala.auth.token', token)
+    await authService.initialize()
 
     await authService.signOut()
 
@@ -187,11 +245,8 @@ suite('AuthService session lifecycle', () => {
     const context = createMockContext()
     const authService = new AuthService(context)
     const token = 'jkl_pro_' + 'f'.repeat(40)
-    await authService.handleAuthCallback(
-      vscode.Uri.parse(
-        `vscode://jokalala.jokalala-code-analysis/auth?token=${token}`
-      )
-    )
+    await context.secrets.store('jokalala.auth.token', token)
+    await authService.initialize()
 
     await authService.invalidateSession()
 
@@ -206,11 +261,8 @@ suite('AuthService session lifecycle', () => {
     assert.deepStrictEqual(authService.getAuthHeaders(), {})
 
     const token = 'jkl_pro_' + 'g'.repeat(40)
-    await authService.handleAuthCallback(
-      vscode.Uri.parse(
-        `vscode://jokalala.jokalala-code-analysis/auth?token=${token}`
-      )
-    )
+    await context.secrets.store('jokalala.auth.token', token)
+    await authService.initialize()
 
     assert.strictEqual(authService.getAuthHeaders().Authorization, `Bearer ${token}`)
   })

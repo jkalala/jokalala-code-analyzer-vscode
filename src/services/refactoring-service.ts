@@ -7,6 +7,9 @@
 
 import axios from 'axios'
 import * as vscode from 'vscode'
+import { assertCloudUploadAllowed, confirmSourceUpload } from './cloud-upload-policy'
+import { buildAuthHeaders } from './auth-headers'
+import { safeJoinUrl } from '../utils/url-validator'
 import { AuthService } from './auth-service'
 import { ConfigurationService } from './configuration-service'
 import { Logger } from './logger'
@@ -125,30 +128,9 @@ export class RefactoringService {
     private readonly securityService?: SecurityService
   ) {}
 
-  /**
-   * Build auth headers the same way code-analysis-service.ts does: prefer
-   * the Sign-In JWT/persistent API key (AuthService), then SecretStorage,
-   * then the deprecated plaintext `jokalala.apiKey` setting as a last
-   * resort. Previously this service only ever read the plaintext setting
-   * directly, so anyone using "Jokalala: Sign In" (the primary flow) sent
-   * every refactoring request with no Authorization header at all.
-   */
-  private async buildAuthHeaders(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    }
-    const fromAuth = this.authService?.getAuthHeaders()
-    if (fromAuth?.Authorization) {
-      Object.assign(headers, fromAuth)
-      return headers
-    }
-    const settings = this.configuration.getSettings()
-    const apiKey =
-      (await this.securityService?.getApiKeyWithFallback()) ??
-      settings.apiKey?.trim()
-    if (apiKey) {
-      headers.Authorization = `Bearer ${apiKey}`
-    }
+  private async requestHeaders(endpoint: string): Promise<Record<string, string>> {
+    const { apiKey } = this.configuration.getSettings()
+    const headers = await buildAuthHeaders(this.authService, this.securityService, apiKey, endpoint)
     return headers
   }
 
@@ -175,9 +157,12 @@ export class RefactoringService {
       }
     }
 
-    const refactorUrl = `${apiEndpoint}/refactor`
-
     try {
+      const refactorUrl = safeJoinUrl(apiEndpoint, 'refactor')
+      assertCloudUploadAllowed(refactorUrl)
+      if (!(await confirmSourceUpload([request.code]))) {
+        return { success: false, error: 'Source upload cancelled because it contains potential secrets' }
+      }
       this.logger.info(`Refactoring request to: ${refactorUrl}`)
       this.logger.info(`Mode: ${request.mode}, Language: ${request.language}`)
 
@@ -185,7 +170,8 @@ export class RefactoringService {
         refactorUrl,
         request,
         {
-          headers: await this.buildAuthHeaders(),
+          headers: await this.requestHeaders(refactorUrl),
+          maxRedirects: 0,
           timeout: settings.requestTimeout || 60000,
         }
       )

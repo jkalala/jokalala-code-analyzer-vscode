@@ -3,6 +3,7 @@
   "displayName": "Jokalala Code Analyzer",
   "description": "VS Code extension 2.7.2. Local JSON packs (72 rules in this snapshot), a JavaScript/TypeScript taint pass, and an optional loopback call to a separate analyzer service.",
   "version": "2.7.2",
+  "packageManager": "pnpm@8.15.9",
   "publisher": "jokalala",
   "author": {
     "name": "Jokalala Team",
@@ -537,20 +538,23 @@
       "title": "Jokalala Code Analysis",
       "properties": {
         "jokalala.apiEndpoint": {
+          "scope": "machine",
           "type": "string",
-          "default": "https://jokalala.com/api/agents/dev-assistant",
+          "default": "https://www.jokalala.com/api/agents/dev-assistant",
           "description": "API endpoint for code analysis service (must use HTTPS for non-localhost)"
         },
         "jokalala.apiKey": {
+          "scope": "machine",
           "type": "string",
           "default": "",
           "description": "API key for authentication (optional)",
           "deprecationMessage": "This setting is deprecated. Use the 'Jokalala: Set API Key' command instead, which stores your key securely using VS Code's SecretStorage."
         },
         "jokalala.ideBridge.deltaSync": {
+          "scope": "machine",
           "type": "boolean",
           "default": false,
-          "description": "On save, push the file's content into the Dev Chat cloud snapshot so remediate_finding/Accept see fresh content instead of a stale scan-time snapshot. Off by default — enable per-workspace if you use Dev Chat remediation regularly."
+          "description": "On save, push the file's content into the Dev Chat cloud snapshot so remediate_finding/Accept see fresh content instead of a stale scan-time snapshot. Off by default. Enable in User Settings to allow Dev Chat uploads on save."
         },
         "jokalala.analysisMode": {
           "type": "string",
@@ -560,7 +564,7 @@
             "full"
           ],
           "default": "full",
-          "description": "Analysis mode: quick (local Tier-1), deep/full (hybrid local + cloud Stage-1)"
+          "description": "Analysis mode: quick runs locally. Deep and full use the configured analysis tier."
         },
         "jokalala.autoAnalyze": {
           "type": "boolean",
@@ -593,11 +597,13 @@
           "description": "Maximum size (characters) for each file included in project analysis"
         },
         "jokalala.localEngine.enabled": {
+          "scope": "machine",
           "type": "boolean",
           "default": true,
           "description": "During \"Analyze Entire Project\", also send Java files (with the whole project as context) to the local Jokalala analyzer service so request data is followed across controller, service and repository files. Silent no-op when the service is not running. Source code is only ever sent to a loopback address."
         },
         "jokalala.localEngine.autoStart": {
+          "scope": "machine",
           "type": "boolean",
           "default": true,
           "description": "Start the local analyzer service automatically when a project scan needs it and it is not running. Requires jokalala.localEngine.repoRoot (or JOKALALA_REPO_ROOT) and a trusted workspace. The extension only stops a service it started itself."
@@ -609,11 +615,13 @@
           "description": "Path to a Jokalala checkout that contains cli-rust/analyzer-service and lib/services/static-analyzer. Used to auto-start the local analyzer service. Machine-scoped so a workspace cannot choose what gets executed."
         },
         "jokalala.localEngine.url": {
+          "scope": "machine",
           "type": "string",
           "default": "http://127.0.0.1:3847",
           "description": "Base URL of the local Jokalala analyzer service. Must be a loopback address (localhost / 127.x / ::1). The bearer token is read from JOKALALA_ANALYZER_TOKEN or .jokalala/analyzer-token."
         },
         "jokalala.cloudEnrichmentEnabled": {
+          "scope": "machine",
           "type": "boolean",
           "default": false,
           "description": "Also send a bounded subset of project-scan files to the cloud for Stage-1 enrichment on top of the local scan. Requires sign-in or an API key; the local scan itself never requires either."
@@ -683,14 +691,15 @@
           "description": "List of trusted plugin publishers (plugins from trusted publishers load without confirmation)"
         },
         "jokalala.analysisTier": {
+          "scope": "machine",
           "type": "string",
           "enum": [
             "local",
             "hybrid",
             "cloud"
           ],
-          "default": "hybrid",
-          "description": "Execution tier: local, hybrid, or cloud"
+          "default": "local",
+          "description": "Execution tier for deep and full analysis. Hybrid and cloud send source to the configured API."
         },
         "jokalala.localPackProfile": {
           "type": "string",
@@ -754,6 +763,7 @@
     "pretest": "pnpm run compile",
     "test": "npm run test:unit && npm run test:smoke",
     "test:unit": "pnpm run compile && pnpm run compile:test && mocha",
+    "test:vscode": "npm run compile && npm run compile:test && node scripts/vscode-integration.js",
     "test:unit:watch": "mocha --watch",
     "test:coverage": "pnpm run compile && pnpm run compile:test && c8 mocha",
     "publish": "vsce publish",
@@ -786,7 +796,7 @@
     "@babel/traverse": "^7.24.7",
     "@babel/types": "^7.24.7",
     "@jokalala/analyzer-rule-packs": "link:./packages/analyzer-rule-packs",
-    "axios": "^1.6.5",
+    "axios": "^1.21.1",
     "web-tree-sitter": "0.26.11"
   }
 }

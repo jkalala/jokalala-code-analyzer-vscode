@@ -65,3 +65,26 @@ export function debounceImmediate<T extends (...args: any[]) => void>(
     }
   }
 }
+
+/** Coalesce repeated events for each key independently. */
+export function debounceByKey<T>(
+  keyFor: (value: T) => string,
+  callback: (value: T) => void,
+  wait: number
+) {
+  const timers = new Map<string, NodeJS.Timeout>()
+  return {
+    schedule(value: T): void {
+      const key = keyFor(value)
+      clearTimeout(timers.get(key))
+      timers.set(key, setTimeout(() => {
+        timers.delete(key)
+        callback(value)
+      }, wait))
+    },
+    dispose(): void {
+      for (const timer of timers.values()) clearTimeout(timer)
+      timers.clear()
+    },
+  }
+}

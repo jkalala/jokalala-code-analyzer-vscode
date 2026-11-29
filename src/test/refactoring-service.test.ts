@@ -52,7 +52,7 @@ suite('RefactoringService — auth header precedence', () => {
     } as unknown as SecurityService
 
     const service = new RefactoringService(makeConfig('plaintext-key'), mockLogger, fakeAuth, fakeSecurity)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, 'Bearer jkl_signed_in_token')
   })
@@ -64,7 +64,7 @@ suite('RefactoringService — auth header precedence', () => {
     } as unknown as SecurityService
 
     const service = new RefactoringService(makeConfig('plaintext-key'), mockLogger, fakeAuth, fakeSecurity)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, 'Bearer secret-storage-key')
   })
@@ -74,7 +74,7 @@ suite('RefactoringService — auth header precedence', () => {
     const fakeSecurity = { getApiKeyWithFallback: async () => undefined } as unknown as SecurityService
 
     const service = new RefactoringService(makeConfig('plaintext-key'), mockLogger, fakeAuth, fakeSecurity)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, 'Bearer plaintext-key')
   })
@@ -84,14 +84,14 @@ suite('RefactoringService — auth header precedence', () => {
     const fakeSecurity = { getApiKeyWithFallback: async () => undefined } as unknown as SecurityService
 
     const service = new RefactoringService(makeConfig(''), mockLogger, fakeAuth, fakeSecurity)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, undefined)
   })
 
   test('works with no authService/securityService provided at all (backward compatible)', async () => {
     const service = new RefactoringService(makeConfig('plaintext-key'), mockLogger)
-    const headers = await (service as any).buildAuthHeaders()
+    const headers = await (service as any).requestHeaders('https://jokalala.com/api')
 
     assert.strictEqual(headers.Authorization, 'Bearer plaintext-key')
   })

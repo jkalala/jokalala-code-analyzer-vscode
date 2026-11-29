@@ -1,3 +1,4 @@
+import { assertCloudUploadAllowed, confirmSourceUpload } from './cloud-upload-policy'
 /**
  * IDE bridge: fetch Dev Chat diff proposals, apply unified diffs to the
  * workspace, and push local files into the Dev Chat cloud snapshot on demand.
@@ -122,9 +123,9 @@ export class IdeBridgeService {
     return resolveSiteOrigin(apiEndpoint)
   }
 
-  private async headers(): Promise<Record<string, string>> {
+  private async headers(endpoint: string): Promise<Record<string, string>> {
     const settings = this.configuration.getSettings()
-    return buildAuthHeaders(this.authService, this.securityService, settings.apiKey)
+    return buildAuthHeaders(this.authService, this.securityService, settings.apiKey, endpoint)
   }
 
   async fetchDiffProposal(proposalId: string): Promise<FetchedProposal> {
@@ -133,10 +134,10 @@ export class IdeBridgeService {
       throw new Error('Invalid proposal id')
     }
     const base = this.apiBase()
-    const headers = await this.headers()
+    const headers = await this.headers(base)
     const res = await fetch(
       safeJoinUrl(base, 'api', 'llm', 'proposals', encodeURIComponent(id)),
-      { method: 'GET', headers: { ...headers, Accept: 'application/json' } }
+      { method: 'GET', redirect: 'error', headers: { ...headers, Accept: 'application/json' } }
     )
     if (res.status === 401) {
       throw new Error(
@@ -312,9 +313,14 @@ export class IdeBridgeService {
     op?: 'upsert' | 'delete'
   }): Promise<void> {
     const base = this.apiBase()
-    const headers = await this.headers()
+    assertCloudUploadAllowed(base)
+    if (input.content !== undefined && !(await confirmSourceUpload([input.content]))) {
+      throw new Error('Dev Chat upload cancelled because the source contains potential secrets')
+    }
+    const headers = await this.headers(base)
     const res = await fetch(safeJoinUrl(base, 'api', 'llm', 'index', 'delta'), {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: JSON.stringify({
         path: input.path,
