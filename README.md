@@ -2,7 +2,9 @@
 
 Version **2.7.2**. License: MIT. Requires VS Code 1.85.0 or newer.
 
-This repository is a source snapshot of the VS Code extension. It is the public archive intended to accompany the Jokalala analyzer papers. It is not a measurement record.
+This repository is the VS Code extension only. The paper archive is a separate repository: https://github.com/jkalala/jokalala-analyzer-archive
+
+No DOI has been issued.
 
 ## What this snapshot contains
 
@@ -11,15 +13,11 @@ This repository is a source snapshot of the VS Code extension. It is the public 
 - A JavaScript/TypeScript taint pass, comment suppression, and a workspace baseline, as described in `CHANGELOG.md` for 2.6.0.
 - A client for a separate local analyzer service (`/api/analyze/batch`), as described in `CHANGELOG.md` for 2.7.0. This repository does not contain that service or the Rust CLI.
 
-The archive checklist, including what is missing, is [`ARTIFACT.md`](ARTIFACT.md).
-
 ## What this snapshot is not
 
-Paper 1 reports CLI release files identified by SHA-256, SARIF counts, and a gate fixture. Those binaries and logs are not in this repository, and this extension version is not one of those files.
+Paper measurements, release binaries, SARIF logs, and reviewer labels belong in the archive repository above. They are not in this tree. This extension version is not one of the measured CLI files.
 
-Paper 2 reports fixture evidence under paths in its own source tree. Those paths are not in this repository, and this commit is not claimed to be the commit that produced them.
-
-No precision, recall, F1, or OWASP score is stated here. The words "precision" and "full" in the settings are profile names. No DOI has been issued for this snapshot. Cite the repository URL and the commit from `git rev-parse HEAD`.
+No precision, recall, F1, or OWASP score is stated here. The words "precision" and "full" in the settings are profile names.
 
 Older product pages under `docs/getting-started/` describe earlier versions. They are not results.
 
