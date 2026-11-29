@@ -1,7 +1,7 @@
 {
   "name": "jokalala-code-analysis",
   "displayName": "Jokalala Code Analyzer",
-  "description": "Two-stage security analysis: local engine with AST + taint tracking for JavaScript/TypeScript, tree-sitter-backed rules for Python and Java, 70+ security rules with secrets detection, inline suppressions and baselines, plus an optional AI cloud stage.",
+  "description": "VS Code extension 2.7.2. Local JSON packs (72 rules in this snapshot), a JavaScript/TypeScript taint pass, and an optional loopback call to a separate analyzer service.",
   "version": "2.7.2",
   "publisher": "jokalala",
   "author": {

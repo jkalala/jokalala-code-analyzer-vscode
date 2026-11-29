@@ -17,9 +17,11 @@ Source of truth: `packages/analyzer-rule-packs/`
 
 | Pack | Role |
 |------|------|
-| `jokalala.secrets@1.0.0` | Hardcoded secrets |
-| `jokalala.patterns@1.6.0` | Semgrep-lite surface patterns |
-| `jokalala.javascript@1.0.0` | JS/TS XSS / injection / AST visitors |
+| `jokalala.secrets@1.1.0` | Hardcoded secrets (12 rules) |
+| `jokalala.patterns@1.6.0` | Surface patterns (7 rules) |
+| `jokalala.javascript@1.1.0` | JS/TS rules (27 rules) |
+| `jokalala.python@1.0.0` | Python rules (16 rules) |
+| `jokalala.java@1.0.0` | Java rules (10 rules) |
 
 Cloud Stage-1 loads the same JSON via `getBuiltinPacksDir()` (prefers the shared package path). Responses stamp `metadata.rulePackVersions` for parity.
 
@@ -37,8 +39,8 @@ Mapping:
 - **precision** packs → secrets + JS/TS high-signal rules (low noise)
 - **full** packs → also loads Semgrep-lite `jokalala.patterns`
 - **deep / full** → respect `analysisTier` (hybrid merges local + cloud, dedupe by CWE+line)
-- **Network down** → same Tier-1 engine (no quality cliff)
-- **Zero-noise** → skip AST rules if parse fails; suppress known-safe sinks (DOMPurify, `shell:false`, …)
+- **Network down** → the local tier still runs. That is not a measured quality comparison.
+- A failed parse skips AST rules. The local engine can suppress a sink it treats as known-safe, including DOMPurify and `shell:false`.
 
 Finding metadata includes `source: 'local-pack' | 'cloud'`, `packId`, `packVersion`, `engineTier: 1|2`.
 

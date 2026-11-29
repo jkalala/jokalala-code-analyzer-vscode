@@ -1,5 +1,8 @@
 # Jokalala Code Analyzer - VS Code Extension
 
+> This page still describes version 2.3.0. The published snapshot is 2.7.2. See the repository `README.md`. Nothing on this page is a result from the papers.
+
+
 A powerful VS Code extension that provides real-time code analysis, security vulnerability detection, and intelligent recommendations powered by AI. Features **Two-Stage Analysis Pipeline**, **Container/IaC security scanning**, **Software Composition Analysis (SCA)**, **Plugin System for Custom Rules**, and support for **19+ programming languages**.
 
 [![Version](https://img.shields.io/badge/version-2.3.0-blue.svg)](https://github.com/jkalala/jokalala-code-analyzer-vscode)

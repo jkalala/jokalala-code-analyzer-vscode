@@ -1,5 +1,7 @@
 # Release Notes — Jokalala Code Analyzer v2.4.0
 
+These notes describe 2.4.0 only. The snapshot at the repository root is 2.7.2. They are not paper results.
+
 **Release Date:** 25 June 2026  
 **Type:** Security Hardening Release  
 **Severity of Breaking Changes:** Low — two default values changed; existing configurations are unaffected  
