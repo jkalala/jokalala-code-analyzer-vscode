@@ -134,6 +134,31 @@ suite('AuthService.handleAuthCallback', () => {
     }
   })
 
+  test('preserves the existing session when the exchange fails', async () => {
+    const context = createMockContext()
+    const originalToken = 'jkl_pro_' + 'a'.repeat(40)
+    await context.secrets.store('jokalala.auth.token', originalToken)
+    const authService = new AuthService(context)
+    await authService.initialize()
+    const state = (await startSignIn(authService)).get('state')
+    const originalFetch = globalThis.fetch
+    let requests = 0
+    globalThis.fetch = async () => {
+      requests++
+      return new Response(null, { status: 503 })
+    }
+    try {
+      const uri = callback(`code=${code}&state=${state}`)
+      await authService.handleAuthCallback(uri)
+      await authService.handleAuthCallback(uri)
+      assert.equal(requests, 1)
+      assert.equal(authService.token, originalToken)
+      assert.equal(await context.secrets.get('jokalala.auth.token'), originalToken)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   test('exchanges the code once using the verifier from the original challenge', async () => {
     const context = createMockContext()
     const authService = new AuthService(context)

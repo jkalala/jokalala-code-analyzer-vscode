@@ -1,6 +1,6 @@
 # Jokalala Code Analyzer — VS Code extension
 
-Version **2.7.2**. License: MIT. Requires VS Code 1.85.0 or newer.
+Version **2.7.3**. License: MIT. Requires VS Code 1.85.0 or newer.
 
 This repository is the VS Code extension only. The paper archive is a separate repository: https://github.com/jkalala/jokalala-analyzer-archive
 

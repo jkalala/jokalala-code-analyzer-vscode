@@ -1,8 +1,8 @@
 {
   "name": "jokalala-code-analysis",
   "displayName": "Jokalala Code Analyzer",
-  "description": "VS Code extension 2.7.2. Local JSON packs (72 rules in this snapshot), a JavaScript/TypeScript taint pass, and an optional loopback call to a separate analyzer service.",
-  "version": "2.7.2",
+  "description": "VS Code extension. Local JSON packs (72 rules in this snapshot), a JavaScript/TypeScript taint pass, and an optional loopback call to a separate analyzer service.",
+  "version": "2.7.3",
   "packageManager": "pnpm@8.15.9",
   "publisher": "jokalala",
   "author": {
