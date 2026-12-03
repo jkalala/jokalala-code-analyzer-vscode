@@ -34,6 +34,8 @@ async function main() {
     external: ['vscode'],
     alias: {
       '@jokalala/analyzer-rule-packs': packsEntry,
+      // The ESM build uses import.meta.url to locate its Node runtime.
+      'web-tree-sitter': require.resolve('web-tree-sitter'),
     },
   }
 

@@ -10,7 +10,7 @@
 const DEV_ORIGINS = new Set([
   'localhost',
   '127.0.0.1',
-  '::1',
+  '[::1]',
 ])
 
 /** Result of a URL validation check. */
@@ -58,8 +58,8 @@ export function validateApiUrl(url: string): UrlValidationResult {
 
   // Enforce HTTPS — allow HTTP only for localhost in development
   if (parsed.protocol !== 'https:') {
-    const isLocalhost = DEV_ORIGINS.has(parsed.hostname)
-    if (!isLocalhost) {
+    const isLocalHttp = parsed.protocol === 'http:' && DEV_ORIGINS.has(parsed.hostname)
+    if (!isLocalHttp) {
       const suggestion = url.replace(/^http:/, 'https:')
       return {
         valid: false,

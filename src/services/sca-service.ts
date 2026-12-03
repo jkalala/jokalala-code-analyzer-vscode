@@ -6,6 +6,9 @@
  */
 
 import * as vscode from 'vscode'
+import { assertCloudUploadAllowed, confirmSourceUpload } from './cloud-upload-policy'
+import { buildAuthHeaders } from './auth-headers'
+import { safeJoinUrl } from '../utils/url-validator'
 import { AuthService } from './auth-service'
 import { ConfigurationService } from './configuration-service'
 import { Logger } from './logger'
@@ -101,32 +104,10 @@ export class SCAService {
     this.logger = logger
   }
 
-  /**
-   * Build auth headers the same way code-analysis-service.ts does: prefer
-   * the Sign-In JWT/persistent API key (AuthService), then SecretStorage,
-   * then the deprecated plaintext `jokalala.apiKey` setting as a last
-   * resort. Previously this service sent NO Authorization header at all,
-   * under any circumstances — every SCA scan and SBOM export was
-   * unauthenticated regardless of sign-in state or settings.
-   */
-  private async buildAuthHeaders(): Promise<Record<string, string>> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'User-Agent': 'Jokalala-VSCode-Extension',
-    }
-    const fromAuth = this.authService?.getAuthHeaders()
-    if (fromAuth?.Authorization) {
-      Object.assign(headers, fromAuth)
-      return headers
-    }
-    const settings = this.configService.getSettings()
-    const apiKey =
-      (await this.securityService?.getApiKeyWithFallback()) ??
-      settings.apiKey?.trim()
-    if (apiKey) {
-      headers.Authorization = `Bearer ${apiKey}`
-    }
-    return headers
+  private async requestHeaders(endpoint: string): Promise<Record<string, string>> {
+    const { apiKey } = this.configService.getSettings()
+    const headers = await buildAuthHeaders(this.authService, this.securityService, apiKey, endpoint)
+    return { ...headers, 'User-Agent': 'Jokalala-VSCode-Extension' }
   }
 
   /**
@@ -365,11 +346,16 @@ export class SCAService {
     files: { path: string; content: string }[]
   ): Promise<SCAScanResult> {
     const settings = this.configService.getSettings()
-    const apiEndpoint = `${settings.apiEndpoint}/sca-scan`
+    const apiEndpoint = safeJoinUrl(settings.apiEndpoint, 'sca-scan')
+    assertCloudUploadAllowed(apiEndpoint)
+    if (!(await confirmSourceUpload(files.map(file => file.content)))) {
+      throw new Error('Dependency manifest upload cancelled because it contains potential secrets')
+    }
 
     const response = await fetch(apiEndpoint, {
       method: 'POST',
-      headers: await this.buildAuthHeaders(),
+      redirect: 'error',
+      headers: await this.requestHeaders(apiEndpoint),
       body: JSON.stringify({
         files,
         options: {
@@ -447,11 +433,16 @@ export class SCAService {
     format: 'cyclonedx' | 'spdx'
   ): Promise<SBOMResult> {
     const settings = this.configService.getSettings()
-    const apiEndpoint = `${settings.apiEndpoint}/sca-scan`
+    const apiEndpoint = safeJoinUrl(settings.apiEndpoint, 'sca-scan')
+    assertCloudUploadAllowed(apiEndpoint)
+    if (!(await confirmSourceUpload(files.map(file => file.content)))) {
+      throw new Error('Dependency manifest upload cancelled because it contains potential secrets')
+    }
 
     const response = await fetch(apiEndpoint, {
       method: 'POST',
-      headers: await this.buildAuthHeaders(),
+      redirect: 'error',
+      headers: await this.requestHeaders(apiEndpoint),
       body: JSON.stringify({
         files,
         sbomOnly: true,

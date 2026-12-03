@@ -21,7 +21,8 @@ import { SCATreeProvider, registerSCATreeView } from './providers/sca-tree-provi
 import { ContainerIaCTreeProvider, registerContainerIaCTreeView } from './providers/container-iac-tree-provider'
 import { PluginsTreeProvider, registerPluginsTreeView, registerPluginCommands } from './providers/plugins-tree-provider'
 import { registerEnhancedCodeActionProvider } from './providers/enhanced-code-action-provider'
-import { debounce } from './utils/debounce'
+import { debounceByKey } from './utils/debounce'
+import { offsetIssueLocation } from './utils/offset-issue-location'
 import { AuthService } from './services/auth-service'
 import { CodeAnalysisService } from './services/code-analysis-service'
 import { ConfigurationService } from './services/configuration-service'
@@ -151,7 +152,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await authService.initialize()
 
     // Register URI handler for VS Code deep-link callbacks:
-    //   vscode://jokalala.code-analyzer/auth?token=<jwt>
+    //   vscode://jokalala.jokalala-code-analysis/auth?code=<code>&state=<state>
     //   vscode://jokalala.code-analyzer/apply-patch?proposalId=<id>   (Dev Chat Accept)
     //   vscode://jokalala.code-analyzer/hydrate?path=<relative path>  (Dev Chat Hydrate)
     context.subscriptions.push(
@@ -160,8 +161,10 @@ export async function activate(context: vscode.ExtensionContext) {
           const path = (uri.path || '').replace(/^\//, '')
           const params = new URLSearchParams(uri.query)
 
-          if (path === 'auth' || path.endsWith('/auth')) {
-            authService.handleAuthCallback(uri)
+          if (path === 'auth') {
+            void authService.handleAuthCallback(uri).catch(error =>
+              logger.error('Failed to complete Jokalala sign-in', error)
+            )
             return
           }
 
@@ -184,7 +187,13 @@ export async function activate(context: vscode.ExtensionContext) {
 
     // Register sign-in / sign-out commands
     context.subscriptions.push(
-      vscode.commands.registerCommand('jokalala.signIn', () => authService.signIn()),
+      vscode.commands.registerCommand('jokalala.signIn', async () => {
+        try {
+          await authService.signIn()
+        } catch {
+          vscode.window.showErrorMessage('Could not open the Jokalala sign-in page.')
+        }
+      }),
       vscode.commands.registerCommand('jokalala.signOut', () => authService.signOut()),
     )
 
@@ -370,7 +379,7 @@ export async function activate(context: vscode.ExtensionContext) {
       'jokalala-code-analysis.baselineCurrentFile',
       async () => {
         const editor = vscode.window.activeTextEditor
-        const root = vscode.workspace.workspaceFolders?.[0]?.uri
+        const root = editor && vscode.workspace.getWorkspaceFolder(editor.document.uri)?.uri
         if (!editor || !root) {
           vscode.window.showWarningMessage(
             'Jokalala: open a file inside a workspace folder to create a baseline.'
@@ -393,22 +402,25 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand(
       'jokalala-code-analysis.baselineWorkspace',
       async () => {
-        const root = vscode.workspace.workspaceFolders?.[0]?.uri
-        if (!root) {
+        if (!vscode.workspace.workspaceFolders?.length) {
           vscode.window.showWarningMessage('Jokalala: open a workspace folder to create a baseline.')
           return
         }
         const files = await vscode.workspace.findFiles(
           '**/*.{js,jsx,mjs,cjs,ts,tsx,py,java}',
           '**/{node_modules,dist,out,build,coverage,.git,venv,.venv,target,vendor}/**',
-          BASELINE_MAX_FILES
+          BASELINE_MAX_FILES + 1
         )
         if (files.length === 0) {
           vscode.window.showInformationMessage('Jokalala: no scannable files found in the workspace.')
           return
         }
 
-        const allPrints: string[] = []
+        if (files.length > BASELINE_MAX_FILES) {
+          vscode.window.showWarningMessage(`Jokalala: baseline exceeds the ${BASELINE_MAX_FILES}-file limit.`)
+          return
+        }
+        const printsByFolder = new Map<string, { root: vscode.Uri; prints: string[] }>()
         let scanned = 0
         let skipped = 0
         let cancelled = false
@@ -425,6 +437,11 @@ export async function activate(context: vscode.ExtensionContext) {
                 return
               }
               const uri = files[i]
+              const folder = vscode.workspace.getWorkspaceFolder(uri)
+              if (!folder) {
+                skipped++
+                continue
+              }
               const relPath = vscode.workspace.asRelativePath(uri, false)
               progress.report({
                 message: `${i + 1}/${files.length}: ${relPath}`,
@@ -438,7 +455,10 @@ export async function activate(context: vscode.ExtensionContext) {
                 }
                 const code = Buffer.from(bytes).toString('utf8')
                 const lang = languageIdForPath(relPath)
-                allPrints.push(...collectBaselineFingerprints(code, lang, relPath))
+                const key = folder.uri.toString()
+                const entry = printsByFolder.get(key) ?? { root: folder.uri, prints: [] }
+                entry.prints.push(...collectBaselineFingerprints(code, lang, relPath))
+                printsByFolder.set(key, entry)
                 scanned++
               } catch {
                 skipped++
@@ -459,9 +479,14 @@ export async function activate(context: vscode.ExtensionContext) {
           return
         }
 
-        const total = await mergeIntoBaselineFile(root, allPrints)
+        let total = 0
+        let added = 0
+        for (const { root, prints } of printsByFolder.values()) {
+          total += await mergeIntoBaselineFile(root, prints)
+          added += prints.length
+        }
         vscode.window.showInformationMessage(
-          `Jokalala: baselined ${allPrints.length} finding(s) from ${scanned} file(s)` +
+          `Jokalala: baselined ${added} finding(s) from ${scanned} file(s)` +
             (skipped > 0 ? ` (${skipped} skipped)` : '') +
             ` — ${total} total in ${BASELINE_FILENAME}.`
         )
@@ -578,7 +603,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // Opt-in delta snapshot sync on save — keeps the Dev Chat cloud snapshot
   // aligned with what's actually on disk so remediate_finding/Accept see
   // fresh content instead of a stale scan-time snapshot. Off by default.
-  const syncSaved = debounce((doc: vscode.TextDocument) => {
+  const syncSaved = debounceByKey((doc: vscode.TextDocument) => doc.uri.toString(), doc => {
     void (async () => {
       const cfg = vscode.workspace.getConfiguration('jokalala')
       if (!cfg.get<boolean>('ideBridge.deltaSync', false)) return
@@ -601,7 +626,8 @@ export async function activate(context: vscode.ExtensionContext) {
   }, 800)
 
   context.subscriptions.push(
-    vscode.workspace.onDidSaveTextDocument(doc => syncSaved(doc))
+    syncSaved,
+    vscode.workspace.onDidSaveTextDocument(doc => syncSaved.schedule(doc))
   )
 
   // Register CVE-related commands
@@ -1377,7 +1403,7 @@ export async function activate(context: vscode.ExtensionContext) {
   )
 
   // Auto-analyze on save: local Tier-1 only (quick → $0 infra)
-  const debouncedAnalyzeDocument = debounce((document: vscode.TextDocument) => {
+  const debouncedAnalyzeDocument = debounceByKey((document: vscode.TextDocument) => document.uri.toString(), document => {
     const settings = configurationService.getSettings()
     if (settings.autoAnalyze) {
       analyzeDocument(document, { mode: 'quick' }).catch(error => {
@@ -1387,8 +1413,13 @@ export async function activate(context: vscode.ExtensionContext) {
   }, 1000)
 
   context.subscriptions.push(
-    vscode.workspace.onDidSaveTextDocument(document => {
-      debouncedAnalyzeDocument(document)
+    debouncedAnalyzeDocument,
+    vscode.workspace.onDidSaveTextDocument(document => debouncedAnalyzeDocument.schedule(document)),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration('jokalala.enableDiagnostics') &&
+          !vscode.workspace.getConfiguration('jokalala').get('enableDiagnostics', true)) {
+        diagnosticsManager.clear()
+      }
     })
   )
 
@@ -1463,9 +1494,10 @@ async function analyzeSelection() {
         const language = editor.document.languageId
         const result = await codeAnalysisService.analyzeCode(code, language, {
           filePath: editor.document.fileName,
+          documentUri: editor.document.uri,
         })
 
-        handleAnalysisSuccess(result, editor.document, settings)
+        handleAnalysisSuccess(result, editor.document, settings, selection.start, code)
       } catch (error: any) {
         logger.error('Selection analysis error', error)
         showAnalysisFailure('Analysis failed', error)
@@ -1508,6 +1540,7 @@ async function analyzeDocument(
         const result = await codeAnalysisService.analyzeCode(code, language, {
           mode: options?.mode || settings.analysisMode,
           filePath: document.fileName,
+          documentUri: document.uri,
         })
 
         logger.info('Analysis result received', {
@@ -1630,7 +1663,8 @@ async function analyzeProject() {
           return
         }
 
-        const files: { path: string; content: string; language: string }[] = []
+        const files: { path: string; content: string; language: string; uri: vscode.Uri }[] = []
+        const uriByPath = new Map<string, vscode.Uri>()
         const skipped: string[] = []
 
         token.onCancellationRequested(() => {
@@ -1652,8 +1686,15 @@ async function analyzeProject() {
             continue
           }
 
+          const label = vscode.workspace.asRelativePath(uri)
+          let scanPath = label
+          for (let suffix = 2; uriByPath.has(scanPath); suffix++) {
+            scanPath = `${suffix}/${label}`
+          }
+          uriByPath.set(scanPath, uri)
           files.push({
-            path: vscode.workspace.asRelativePath(uri),
+            path: scanPath,
+            uri,
             content,
             language: document.languageId,
           })
@@ -1709,7 +1750,7 @@ async function analyzeProject() {
         // to it. When the local analyzer service is running, send the Java
         // files together with the whole project and fold its findings in.
         // Fail-open: any problem leaves the Tier-1 result untouched.
-        if (files.some(f => ENGINE_LANGUAGES.has(f.language))) {
+        if (vscode.workspace.isTrusted && files.some(f => ENGINE_LANGUAGES.has(f.language))) {
           const engineCfg = vscode.workspace.getConfiguration('jokalala.localEngine')
           const abort = new AbortController()
           token.onCancellationRequested(() => abort.abort())
@@ -1787,7 +1828,7 @@ async function analyzeProject() {
         let finalResult = localResult
 
         // Optional, bounded cloud enrichment on top of the local pass.
-        if (settings.cloudEnrichmentEnabled) {
+        if (vscode.workspace.isTrusted && settings.cloudEnrichmentEnabled) {
           const hasApiKey = Boolean(
             (await securityService.getApiKeyWithFallback())?.trim()
           )
@@ -1808,7 +1849,7 @@ async function analyzeProject() {
               })
               try {
                 const cloudResult = await codeAnalysisService.analyzeProject(
-                  cloudFiles,
+                  cloudFiles.map(({ path, content, language }) => ({ path, content, language })),
                   undefined,
                   token
                 )
@@ -1818,7 +1859,9 @@ async function analyzeProject() {
                   localResult.requestId ?? ''
                 )
               } catch (cloudError: any) {
-                logger.warn('Cloud enrichment failed; showing local-only results', cloudError)
+                logger.warn('Cloud enrichment failed; showing local-only results', {
+                  message: cloudError?.message ?? 'unknown error',
+                })
                 vscode.window.showWarningMessage(
                   `Cloud enrichment failed (${cloudError?.message ?? 'unknown error'}) — showing local-only results.`
                 )
@@ -1827,33 +1870,29 @@ async function analyzeProject() {
           }
         }
 
-        const normalizedIssues = normalizeIssues(finalResult.prioritizedIssues || [])
+        if (token.isCancellationRequested) return
 
-        // Build UI-facing file results (absolute paths) directly from the
-        // already file-grouped result — analyzeProjectLocally/mergeProjectResults
-        // both return fileResults, unlike the old cloud-only response shape
-        // that required re-grouping a flat issue list here.
-        const fileResults: FileAnalysisResult[] = (finalResult.fileResults ?? []).map(
-          fr => {
-            const absolutePath = path.isAbsolute(fr.filePath)
-              ? fr.filePath
-              : path.join(folders[0]!.uri.fsPath, fr.filePath)
-            const issues = fr.issues.map(issue => ({ ...issue, filePath: absolutePath }))
-            return {
-              filePath: absolutePath,
-              issues,
-              language: fr.language,
-              score: calculateFileScore(issues),
-            }
-          }
-        )
-
-        // Mirror findings into the editor/Problems panel, not just the
-        // Jokalala sidebar — one batched call instead of one per file, so
-        // this doesn't jank the extension host on large scans.
-        diagnosticsManager.updateDiagnosticsBatch(
-          fileResults.map(fr => ({ uri: vscode.Uri.file(fr.filePath), issues: fr.issues }))
-        )
+        const fileResults: FileAnalysisResult[] = []
+        const diagnostics: { uri: vscode.Uri; issues: Issue[] }[] = []
+        for (const result of finalResult.fileResults ?? []) {
+          const uri = uriByPath.get(result.filePath)
+          if (!uri) continue
+          const issues = normalizeIssues(result.issues).map(issue => ({
+            ...issue, filePath: uri.fsPath, documentUri: uri,
+          }))
+          fileResults.push({
+            uri,
+            filePath: uri.fsPath,
+            issues,
+            language: result.language,
+            score: calculateFileScore(issues),
+          })
+          diagnostics.push({ uri, issues })
+        }
+        const normalizedIssues = fileResults.flatMap(result => result.issues)
+        if (configurationService.getSettings().enableDiagnostics) {
+          diagnosticsManager.updateDiagnosticsBatch(diagnostics)
+        }
 
         // Create summary data
         const summaryData: AnalysisSummaryData = {
@@ -1961,15 +2000,13 @@ async function validateConfiguration() {
     vscode.window.showWarningMessage(`${warning.setting}: ${warning.message}`)
   )
 
-  try {
-    await codeAnalysisService.testConnection()
-    vscode.window.showInformationMessage(
-      'Jokalala service connection verified.'
-    )
-  } catch (error: any) {
-    vscode.window.showWarningMessage(
-      `Jokalala service health check failed. You can still attempt analysis. (${error.message})`
-    )
+  const settings = configurationService.getSettings()
+  if (!vscode.workspace.isTrusted ||
+      (settings.analysisTier === 'local' && !settings.cloudEnrichmentEnabled)) return
+
+  const health = await codeAnalysisService.testConnection()
+  if (!health.healthy) {
+    logger.warn('Jokalala service health check failed', { message: health.message })
   }
 }
 
@@ -2024,12 +2061,16 @@ function showV2AnalysisSummary(v2Report: any, _summary: any) {
 function handleAnalysisSuccess(
   result: AnalysisResult,
   document: vscode.TextDocument,
-  settings: ExtensionSettings
+  settings: ExtensionSettings,
+  selectionStart?: vscode.Position,
+  scannedCode?: string
 ) {
-  const issues = normalizeIssues(result.prioritizedIssues || [])
+  const issues = normalizeIssues(result.prioritizedIssues || []).map(issue =>
+    selectionStart ? offsetIssueLocation(issue, selectionStart) : issue
+  )
   const recommendations = result.recommendations || []
 
-  if (settings.enableDiagnostics) {
+  if (settings.enableDiagnostics && configurationService.getSettings().enableDiagnostics) {
     logger.info('Updating diagnostics', { count: issues.length })
     diagnosticsManager.updateDiagnostics(document.uri, issues)
   }
@@ -2048,7 +2089,7 @@ function handleAnalysisSuccess(
     const fullCode = document.getText()
     const { filtered, removed, warned } = falsePositiveDetector.filterVulnerabilities(
       processedV2Report.vulnerabilities,
-      fullCode
+      selectionStart ? scannedCode ?? fullCode : fullCode
     )
 
     if (removed.length > 0) {
@@ -2058,10 +2099,18 @@ function handleAnalysisSuccess(
       logger.info(`${warned.length} potential false positives flagged`)
     }
 
+    const vulnerabilities = selectionStart ? filtered.map(vulnerability => ({
+      ...vulnerability,
+      affectedCode: {
+        ...vulnerability.affectedCode,
+        lines: vulnerability.affectedCode.lines.map(line => line + selectionStart.line),
+      },
+    })) : filtered
+
     // Update the report with filtered vulnerabilities
     processedV2Report = {
       ...processedV2Report,
-      vulnerabilities: filtered,
+      vulnerabilities,
       summary: {
         ...processedV2Report.summary,
         totalVulnerabilities: filtered.length
@@ -2093,11 +2142,13 @@ function handleAnalysisSuccess(
     v2QualityPassed,
   })
 
-  // Single-file local issues carry no filePath, so they would group under ''
-  // and the panel could not open them. Attribute them to the scanned
-  // document before storing; issues that already have a path are left alone.
+  // Attribute single-file results to the document that was scanned.
   const docPath = document.uri.fsPath
-  const issuesWithPath = issues.map(i => (i.filePath ? i : { ...i, filePath: docPath }))
+  const issuesWithPath = issues.map(issue => ({
+    ...issue,
+    filePath: docPath,
+    documentUri: document.uri,
+  }))
   // Pass V2 report to issues tree provider (only if quality gate passed)
   issuesTreeProvider.updateIssues(
     issuesWithPath,

@@ -1,3 +1,17 @@
+## [2.7.3]
+
+### Security
+
+- Cloud analysis is opt-in. Source uploads require a trusted workspace, screen for hardcoded secrets, and send Jokalala credentials only to approved service origins.
+- VS Code sign-in exchanges a short-lived authorization code using PKCE. The browser callback carries the authorization code and state.
+- Updated the bundled Axios dependency and added a production dependency audit to the release workflow.
+
+### Fixed
+
+- Multi-root findings and baselines use the owning workspace folder.
+- Diagnostics use document coordinates for selections, respect the diagnostics setting, and update all changed files on Save All.
+- The bundled Tree-sitter runtime initializes on supported VS Code versions.
+
 ## [2.7.2] - 2026-11-21
 
 ### Fixed

@@ -22,8 +22,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 8
 
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v6
@@ -41,6 +39,12 @@ jobs:
         run: npm test
         env:
           CI: true
+
+      - name: Run rule-pack parity and VS Code integration tests
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '20.x'
+        run: |
+          pnpm --dir packages/analyzer-rule-packs run test:parity
+          xvfb-run -a pnpm run test:vscode
 
       - name: Generate coverage report
         if: matrix.os == 'ubuntu-latest' && matrix.node-version == '20.x'
@@ -64,8 +68,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 8
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -88,10 +90,3 @@ jobs:
           name: vsix-package
           path: '*.vsix'
           retention-days: 30
-
-  # NOTE: a `vscode-test` / VS Code integration-test job previously lived
-  # here, invoking an `npm run test:vscode` script that was never actually
-  # implemented (package.json had no such script) — every run of this job
-  # was failing on a missing script, not testing anything. Removed until a
-  # real @vscode/test-electron harness is built (tracked as follow-up work);
-  # `npm test` above already covers real unit tests via mocha.

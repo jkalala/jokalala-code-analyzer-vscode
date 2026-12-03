@@ -23,12 +23,12 @@ import {
   validateProjectAnalysisResult,
 } from '../utils/response-validator'
 import { isRetryableError, retryWithBackoff } from '../utils/retry'
-import { assertHttpsUrl, safeJoinUrl } from '../utils/url-validator'
+import { safeJoinUrl } from '../utils/url-validator'
 import { getErrorMessage, normaliseError } from '../utils/typed-errors'
 import {
-  screenForSecrets,
-  requestConsentForSecretsInCode,
-} from '../utils/secrets-prescreener'
+  assertCloudUploadAllowed,
+  confirmSourceUpload,
+} from './cloud-upload-policy'
 import { AuditEvent } from './audit-service'
 import { AuthService } from './auth-service'
 import { buildAuthHeaders } from './auth-headers'
@@ -38,38 +38,18 @@ import { SecurityService } from './security-service'
 import { getOfflineAnalyzer } from '../core/offline-analyzer'
 import { getCustomRuleEngine } from '../core/custom-rules'
 import { parseBaselineFile } from '../core/baseline'
-import * as fs from 'fs'
-import * as path from 'path'
 import type { Issue, Recommendation } from '../interfaces/code-analysis-service.interface'
 
 export const BASELINE_FILENAME = '.jokalala-baseline.json'
 
-let baselineCache: {
-  filePath: string
-  mtimeMs: number
-  fingerprints: Set<string>
-} | null = null
-
-/**
- * Accepted-findings baseline from the workspace root, re-read only when the
- * file's mtime changes. Missing or malformed file → undefined (no filtering).
- */
-function loadWorkspaceBaseline(): ReadonlySet<string> | undefined {
+async function loadWorkspaceBaseline(
+  folder: vscode.WorkspaceFolder | undefined
+): Promise<ReadonlySet<string> | undefined> {
+  if (!folder) return undefined
   try {
-    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath
-    if (!root) return undefined
-    const baselinePath = path.join(root, BASELINE_FILENAME)
-    const stat = fs.statSync(baselinePath)
-    if (
-      baselineCache &&
-      baselineCache.filePath === baselinePath &&
-      baselineCache.mtimeMs === stat.mtimeMs
-    ) {
-      return baselineCache.fingerprints
-    }
-    const fingerprints = parseBaselineFile(fs.readFileSync(baselinePath, 'utf8'))
-    baselineCache = { filePath: baselinePath, mtimeMs: stat.mtimeMs, fingerprints }
-    return fingerprints
+    const uri = vscode.Uri.joinPath(folder.uri, BASELINE_FILENAME)
+    const bytes = await vscode.workspace.fs.readFile(uri)
+    return parseBaselineFile(Buffer.from(bytes).toString('utf8'))
   } catch {
     return undefined
   }
@@ -139,11 +119,12 @@ export class CodeAnalysisService implements ICodeAnalysisService {
    * Prefer Sign-In JWT from AuthService; fall back to an API key (jkl_…),
    * checked in SecretStorage first, then the (deprecated) plaintext setting.
    */
-  private async buildAuthHeaders(): Promise<Record<string, string>> {
+  private async buildAuthHeaders(endpoint: string): Promise<Record<string, string>> {
     return buildAuthHeaders(
       this.authService,
       this.securityService,
-      this.settings.apiKey
+      this.settings.apiKey,
+      endpoint
     )
   }
 
@@ -319,14 +300,14 @@ export class CodeAnalysisService implements ICodeAnalysisService {
 
   /**
    * Resolve effective tier from settings + analysis mode.
-   * quick → local; deep/full → respect analysisTier (default hybrid).
+   * quick → local; deep/full → respect analysisTier (default local).
    */
   private resolveAnalysisTier(
     analysisMode: string
   ): 'local' | 'hybrid' | 'cloud' {
     const configured =
       (this.settings as ExtensionSettings & { analysisTier?: string })
-        .analysisTier || 'hybrid'
+        .analysisTier || 'local'
     if (analysisMode === 'quick') return 'local'
     if (configured === 'local' || configured === 'cloud' || configured === 'hybrid') {
       return configured
@@ -510,7 +491,9 @@ export class CodeAnalysisService implements ICodeAnalysisService {
     code: string,
     language: string,
     requestId: string,
-    filePath?: string
+    filePath?: string,
+    documentUri?: vscode.Uri,
+    baseline?: ReadonlySet<string>
   ): AnalysisResult {
     const offline = getOfflineAnalyzer()
     const profile =
@@ -519,12 +502,12 @@ export class CodeAnalysisService implements ICodeAnalysisService {
     // Workspace-relative hint keeps baseline fingerprints portable across
     // machines and lets test-path suppression see the real location.
     const filePathHint = filePath
-      ? vscode.workspace.asRelativePath(filePath, false)
+      ? vscode.workspace.asRelativePath(documentUri ?? vscode.Uri.file(filePath), false)
       : undefined
     const result = offline.analyze(code, language, {
       packProfile: profile,
       filePathHint,
-      baseline: loadWorkspaceBaseline(),
+      baseline,
     })
     const prioritizedIssues: Issue[] = result.issues.map(issue => ({
       id: issue.id,
@@ -535,12 +518,12 @@ export class CodeAnalysisService implements ICodeAnalysisService {
       source: 'static' as const,
       codeSnippet: issue.codeSnippet,
       line: issue.line,
-      column: issue.column,
+      column: Math.max(0, issue.column - 1),
       location: {
         startLine: issue.line,
         endLine: issue.endLine ?? issue.line,
-        startColumn: issue.column,
-        endColumn: issue.endColumn,
+        startColumn: Math.max(0, issue.column - 1),
+        endColumn: issue.endColumn === undefined ? undefined : Math.max(0, issue.endColumn - 1),
       },
       tags: ['local-pack', 'tier-1'],
       ruleId: issue.ruleId,
@@ -640,11 +623,20 @@ export class CodeAnalysisService implements ICodeAnalysisService {
     const fileResults: FileAnalysisResult[] = []
     const allIssues: Issue[] = []
 
+    const baselines = new Map<string, ReadonlySet<string> | undefined>()
     for (let i = 0; i < files.length; i++) {
       if (cancellationToken?.isCancellationRequested) break
 
       const file = files[i]!
-      const single = this.runOfflineAnalysis(file.content, file.language, requestId, file.path)
+      const folder = file.uri && vscode.workspace.getWorkspaceFolder(file.uri)
+      const folderKey = folder?.uri.toString()
+      if (folderKey && !baselines.has(folderKey)) {
+        baselines.set(folderKey, await loadWorkspaceBaseline(folder))
+      }
+      const single = this.runOfflineAnalysis(
+        file.content, file.language, requestId, file.path, file.uri,
+        folderKey ? baselines.get(folderKey) : undefined
+      )
       const issuesWithPath = single.prioritizedIssues.map(issue => ({
         ...issue,
         filePath: file.path,
@@ -697,7 +689,10 @@ export class CodeAnalysisService implements ICodeAnalysisService {
     const analysisMode = options?.mode || this.settings.analysisMode
     const timeout = options?.timeout || requestTimeout
     const audit = tryGetAudit()
-    const tier = this.resolveAnalysisTier(analysisMode)
+    const tier = vscode.workspace.isTrusted === false ? 'local' : this.resolveAnalysisTier(analysisMode)
+    const uri = options?.documentUri ?? (options?.filePath ? vscode.Uri.file(options.filePath) : undefined)
+    const baseline = await loadWorkspaceBaseline(uri && vscode.workspace.getWorkspaceFolder(uri))
+    const runLocal = () => this.runOfflineAnalysis(code, language, requestId, options?.filePath, uri, baseline)
 
     this.logger.info(`Analysis request queued`, {
       requestId,
@@ -708,7 +703,7 @@ export class CodeAnalysisService implements ICodeAnalysisService {
     })
 
     if (tier === 'local') {
-      const local = this.runOfflineAnalysis(code, language, requestId, options?.filePath)
+      const local = runLocal()
       audit?.record(AuditEvent.ANALYSIS_COMPLETED, {
         requestId,
         language,
@@ -719,7 +714,7 @@ export class CodeAnalysisService implements ICodeAnalysisService {
 
     const localResult =
       tier === 'hybrid'
-        ? this.runOfflineAnalysis(code, language, requestId, options?.filePath)
+        ? runLocal()
         : null
 
     if (!apiEndpoint) {
@@ -729,27 +724,19 @@ export class CodeAnalysisService implements ICodeAnalysisService {
       )
     }
 
-    // ── HTTPS enforcement ────────────────────────────────────────────────────
-    assertHttpsUrl(apiEndpoint, 'jokalala.apiEndpoint')
-
-    // ── Secrets pre-screening (cloud path only) ───────────────────────────────
-    const screening = screenForSecrets(code)
-    if (screening.hasSecrets) {
+    assertCloudUploadAllowed(apiEndpoint)
+    const uploadAllowed = await confirmSourceUpload([code], findings => {
       audit?.record(AuditEvent.ANALYSIS_SECRETS_DETECTED, {
         requestId,
         language,
-        findingCount: screening.findings.length,
-        severities: screening.findings.map(f => f.severity),
+        findingCount: findings.length,
+        severities: findings.map(finding => finding.severity),
       })
-
-      const consent = await requestConsentForSecretsInCode(screening.findings)
-      if (!consent) {
-        audit?.record(AuditEvent.ANALYSIS_CONSENT_DENIED, { requestId, language })
-        if (localResult) return localResult
-        throw new Error(
-          'Analysis cancelled — remove hardcoded secrets from your code before sending for analysis.'
-        )
-      }
+    })
+    if (!uploadAllowed) {
+      audit?.record(AuditEvent.ANALYSIS_CONSENT_DENIED, { requestId, language })
+      if (localResult) return localResult
+      throw new Error('Analysis cancelled because the source contains potential secrets')
     }
 
     const fullUrl = safeJoinUrl(apiEndpoint, 'analyze-enhanced')
@@ -779,7 +766,8 @@ export class CodeAnalysisService implements ICodeAnalysisService {
             },
           },
           {
-            headers: await this.buildAuthHeaders(),
+            headers: await this.buildAuthHeaders(apiEndpoint),
+            maxRedirects: 0,
             timeout,
             signal: abortController.signal,
           }
@@ -875,7 +863,7 @@ export class CodeAnalysisService implements ICodeAnalysisService {
       } else if (axiosError.request) {
         // Try offline as last resort
         try {
-          return this.runOfflineAnalysis(code, language, requestId, options?.filePath)
+          return runLocal()
         } catch {
           throw new Error(
             `Cannot connect to the Jokalala API. Check your jokalala.apiEndpoint setting and network connection.`
@@ -908,7 +896,7 @@ export class CodeAnalysisService implements ICodeAnalysisService {
     try {
       const response = await this.circuitBreaker.execute(apiEndpoint, async () =>
         axios.post(
-          `${apiEndpoint}/analyze-project`,
+          safeJoinUrl(apiEndpoint, 'analyze-project'),
           {
             files: batch.map(f => ({
               path: f.path,
@@ -922,7 +910,8 @@ export class CodeAnalysisService implements ICodeAnalysisService {
             },
           },
           {
-            headers: await this.buildAuthHeaders(),
+            headers: await this.buildAuthHeaders(apiEndpoint),
+            maxRedirects: 0,
             timeout,
             signal: abortController.signal,
           }
@@ -1025,6 +1014,8 @@ export class CodeAnalysisService implements ICodeAnalysisService {
       throw new Error('API endpoint not configured')
     }
 
+    assertCloudUploadAllowed(apiEndpoint)
+
     const abortController = new AbortController()
     this.activeRequests.set(requestId, abortController)
 
@@ -1040,6 +1031,9 @@ export class CodeAnalysisService implements ICodeAnalysisService {
     let lastMetadata: ProjectAnalysisResult['metadata']
 
     try {
+      if (!(await confirmSourceUpload(files.map(file => file.content)))) {
+        throw new Error('Project enrichment cancelled because the source contains potential secrets')
+      }
       for (const batch of batches) {
         if (abortController.signal.aborted) break
 
@@ -1144,8 +1138,9 @@ export class CodeAnalysisService implements ICodeAnalysisService {
     }
 
     try {
-      await axios.delete(`${apiEndpoint}/cache`, {
-        headers: await this.buildAuthHeaders(),
+      await axios.delete(safeJoinUrl(apiEndpoint, 'cache'), {
+        headers: await this.buildAuthHeaders(apiEndpoint),
+        maxRedirects: 0,
       })
       return { result: 'cleared' }
     } catch (error: any) {
@@ -1169,12 +1164,12 @@ export class CodeAnalysisService implements ICodeAnalysisService {
       }
     }
 
-    const healthEndpoint = `${apiEndpoint.replace(/\/$/, '')}/health`
     const startTime = Date.now()
 
     try {
-      const response = await axios.get(healthEndpoint, {
-        headers: await this.buildAuthHeaders(),
+      const response = await axios.get(safeJoinUrl(apiEndpoint, 'health'), {
+        headers: await this.buildAuthHeaders(apiEndpoint),
+        maxRedirects: 0,
         timeout: Math.min(requestTimeout, 15_000),
       })
 

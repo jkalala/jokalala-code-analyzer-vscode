@@ -1,26 +1,12 @@
-/**
- * AuthService
- *
- * Manages authentication between the VS Code extension and the Jokalala web app.
- *
- * Flow:
- * 1. User runs "Jokalala: Sign In" command
- * 2. Extension opens browser to https://jokalala.com/vscode-auth
- * 3. Web app verifies the user's (short-lived) web session, exchanges it for a
- *    persistent `jkl_…` API key server-side, and redirects to:
- *    vscode://jokalala.jokalala-code-analysis/auth?token=<jkl_...>&userId=<id>
- * 4. VS Code handles the URI, extension receives token via onUri handler
- * 5. Token stored in SecretStorage — persists across restarts (no expiry;
- *    revoked server-side if the user rotates it by signing in again elsewhere)
- * 6. All API calls include Authorization: Bearer <token>
- */
-
+import { createHash, randomBytes } from 'crypto'
 import * as vscode from 'vscode'
 import { AuditEvent } from './audit-service'
 
 const TOKEN_KEY = 'jokalala.auth.token'
 const USER_ID_KEY = 'jokalala.auth.userId'
-const WEB_APP_BASE = 'https://jokalala.com'
+const WEB_APP_BASE = 'https://www.jokalala.com'
+const PKCE_CODE = /^[A-Za-z0-9_-]{43}$/
+const SIGN_IN_TTL_MS = 5 * 60_000
 
 function tryGetAudit() {
   try {
@@ -65,6 +51,7 @@ export function isJwtShapedToken(token: string): boolean {
 
 export class AuthService {
   private context: vscode.ExtensionContext
+  private pendingSignIn?: { state: string; verifier: string; expiresAt: number; processing: boolean }
   private _authState: AuthState = { isAuthenticated: false, token: null, userId: null }
   private readonly _onDidChangeAuth = new vscode.EventEmitter<AuthState>()
   readonly onDidChangeAuth = this._onDidChangeAuth.event
@@ -98,8 +85,27 @@ export class AuthService {
   /** Opens the browser sign-in flow */
   async signIn(): Promise<void> {
     tryGetAudit()?.record(AuditEvent.AUTH_SIGN_IN_INITIATED)
-    const uri = vscode.Uri.parse(`${WEB_APP_BASE}/vscode-auth`)
-    await vscode.env.openExternal(uri)
+    const request = {
+      state: randomBytes(32).toString('base64url'),
+      verifier: randomBytes(32).toString('base64url'),
+      expiresAt: Date.now() + SIGN_IN_TTL_MS,
+      processing: false,
+    }
+    this.pendingSignIn = request
+    try {
+      const query = new URLSearchParams({
+        state: request.state,
+        code_challenge: createHash('sha256').update(request.verifier).digest('base64url'),
+        code_challenge_method: 'S256',
+      })
+      const opened = await vscode.env.openExternal(
+        vscode.Uri.parse(`${WEB_APP_BASE}/vscode-auth?${query}`)
+      )
+      if (!opened) throw new Error('Could not open the Jokalala sign-in page')
+    } catch (error) {
+      if (this.pendingSignIn === request) this.pendingSignIn = undefined
+      throw error
+    }
     vscode.window.showInformationMessage(
       'Opening Jokalala sign-in page. Complete authentication in your browser.'
     )
@@ -108,37 +114,47 @@ export class AuthService {
   /** Called by the URI handler when VS Code receives the deep-link callback */
   async handleAuthCallback(uri: vscode.Uri): Promise<void> {
     const params = new URLSearchParams(uri.query)
-    const token = params.get('token')
-    const userId = params.get('userId')
-
-    if (!token) {
-      vscode.window.showErrorMessage('Authentication failed: no token received.')
+    const request = this.pendingSignIn
+    const state = params.get('state')
+    const code = params.get('code')
+    if (uri.path !== '/auth' || !request || request.processing || request.expiresAt <= Date.now() ||
+        state !== request.state || !code || !PKCE_CODE.test(code)) {
+      vscode.window.showErrorMessage('Authentication callback rejected. Start sign-in from VS Code.')
       return
     }
 
-    // Reject tokens that don't look like JWTs to prevent storing injected values
-    if (!isJwtShapedToken(token)) {
-      tryGetAudit()?.record(AuditEvent.AUTH_TOKEN_INVALID_FORMAT)
-      vscode.window.showErrorMessage(
-        'Authentication failed: received token has an unexpected format. Please try signing in again.'
-      )
+    request.processing = true
+    let token: string
+    let safeUserId: string
+    try {
+      const response = await fetch(`${WEB_APP_BASE}/api/auth/vscode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'exchange', code, verifier: request.verifier }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (!response.ok) throw new Error('Authorization code exchange failed')
+      const result = await response.json() as { token?: unknown; userId?: unknown }
+      if (typeof result.token !== 'string' || !isJwtShapedToken(result.token) ||
+          typeof result.userId !== 'string' || !/^[1-9][0-9]*$/.test(result.userId)) {
+        throw new Error('Invalid authorization response')
+      }
+      token = result.token
+      safeUserId = result.userId
+    } catch {
+      if (this.pendingSignIn === request) {
+        this.pendingSignIn = undefined
+        vscode.window.showErrorMessage('Jokalala sign-in failed. Start sign-in again from VS Code.')
+      }
       return
     }
-
-    // Validate userId is alphanumeric if present (prevents injection via URI)
-    const safeUserId =
-      userId && /^[a-zA-Z0-9_-]{1,128}$/.test(userId) ? userId : null
-    if (userId && !safeUserId) {
-      vscode.window.showErrorMessage(
-        'Authentication failed: userId has an unexpected format.'
-      )
-      return
-    }
+    if (this.pendingSignIn !== request) return
+    this.pendingSignIn = undefined
+    if (request.expiresAt <= Date.now()) return
 
     await this.context.secrets.store(TOKEN_KEY, token)
-    if (safeUserId) {
-      await this.context.secrets.store(USER_ID_KEY, safeUserId)
-    }
+    await this.context.secrets.store(USER_ID_KEY, safeUserId)
 
     this._authState = { isAuthenticated: true, token, userId: safeUserId }
     this._onDidChangeAuth.fire(this._authState)
@@ -152,6 +168,7 @@ export class AuthService {
 
   /** Sign out — clear stored credentials */
   async signOut(): Promise<void> {
+    this.pendingSignIn = undefined
     tryGetAudit()?.record(AuditEvent.AUTH_SIGN_OUT, {}, this._authState.userId ?? undefined)
     await this.context.secrets.delete(TOKEN_KEY)
     await this.context.secrets.delete(USER_ID_KEY)

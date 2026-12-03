@@ -41,6 +41,10 @@ class Uri {
     this.query = query
   }
 
+  get path(): string {
+    return this.fsPath
+  }
+
   static file(path: string): Uri {
     return new Uri('file', path)
   }
@@ -213,6 +217,7 @@ class SecretStorage {
 // ── workspace ─────────────────────────────────────────────────────────────────
 
 const workspace = {
+  isTrusted: true,
   workspaceFolders: [] as unknown[],
   getConfiguration: (_section?: string) => ({
     get: <T>(_key: string, defaultValue?: T): T | undefined => defaultValue,

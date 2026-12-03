@@ -16,7 +16,6 @@ on:
 
 permissions:
   contents: write
-  packages: write
 
 jobs:
   release:
@@ -30,8 +29,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 8
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -39,31 +36,37 @@ jobs:
           node-version: '20.x'
           cache: 'pnpm'
 
+      - name: Validate release version
+        id: get_version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          EXPECTED_VERSION="${REQUESTED_VERSION:-${GITHUB_REF#refs/tags/v}}"
+          if [[ "$VERSION" != "$EXPECTED_VERSION" ]]; then
+            echo "::error::Release version must match package.json"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VSIX_FILE=jokalala-code-analysis-$VERSION.vsix" >> "$GITHUB_OUTPUT"
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run tests
-        run: npm test
+      - name: Audit production dependencies
+        run: pnpm audit --prod --audit-level high
 
-      - name: Compile
-        run: npm run compile
+      - name: Run tests
+        run: |
+          pnpm test
+          pnpm --dir packages/analyzer-rule-packs run test:parity
+          xvfb-run -a pnpm run test:vscode
 
       - name: Package extension
         run: npm run package
 
       - name: Check VSIX size budget
         run: npm run check:vsix-size
-
-      - name: Get version from tag
-        id: get_version
-        run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          else
-            VERSION=${GITHUB_REF#refs/tags/v}
-          fi
-          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
-          echo "VSIX_FILE=jokalala-code-analysis-$VERSION.vsix" >> $GITHUB_OUTPUT
 
       - name: Generate changelog
         id: changelog
@@ -93,26 +96,49 @@ jobs:
 
             ### From VS Code Marketplace
             Search for "Jokalala Code Analyzer" in VS Code Extensions or install from:
-            [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jokalala.code-analysis)
+            [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=jokalala.jokalala-code-analysis)
 
             ### Manual Installation
             Download the `.vsix` file below and install via:
             ```
             code --install-extension ${{ steps.get_version.outputs.VSIX_FILE }}
             ```
-          files: |
-            *.vsix
+          files: ${{ steps.get_version.outputs.VSIX_FILE }}
+          fail_on_unmatched_files: true
           prerelease: ${{ github.event.inputs.prerelease || false }}
           draft: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish to VS Code Marketplace
-        if: ${{ !github.event.inputs.prerelease }}
-        run: npx @vscode/vsce publish -p ${{ secrets.VSCE_PAT }}
-        continue-on-error: true
+        if: ${{ !inputs.prerelease }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          VSIX_FILE: ${{ steps.get_version.outputs.VSIX_FILE }}
+        run: pnpm exec vsce publish --packagePath "$VSIX_FILE"
 
       - name: Publish to Open VSX Registry
-        if: ${{ !github.event.inputs.prerelease }}
-        run: npx ovsx publish *.vsix -p ${{ secrets.OVSX_PAT }}
-        continue-on-error: true
+        if: ${{ !inputs.prerelease }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VSIX_FILE: ${{ steps.get_version.outputs.VSIX_FILE }}
+        run: pnpm dlx ovsx@0.10.4 publish "$VSIX_FILE"
+
+      - name: Verify published versions
+        if: ${{ !inputs.prerelease }}
+        env:
+          VERSION: ${{ steps.get_version.outputs.VERSION }}
+        run: |
+          EXTENSION_ID="$(node -p "const p=require('./package.json'); p.publisher + '.' + p.name")"
+          OPEN_VSX_PATH="$(node -p "const p=require('./package.json'); p.publisher + '/' + p.name")"
+          for attempt in {1..6}; do
+            if pnpm exec vsce show "$EXTENSION_ID" --json |
+                jq -e --arg version "$VERSION" 'any(.versions[]; .version == $version)' > /dev/null &&
+              curl -fsS "https://open-vsx.org/api/$OPEN_VSX_PATH/$VERSION" |
+                jq -e --arg version "$VERSION" '.version == $version' > /dev/null; then
+              exit 0
+            fi
+            if [[ "$attempt" -lt 6 ]]; then sleep 10; fi
+          done
+          echo "::error::Published version could not be verified in both registries"
+          exit 1

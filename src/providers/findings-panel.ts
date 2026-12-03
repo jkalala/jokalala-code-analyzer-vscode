@@ -26,6 +26,7 @@ import type {
 export interface FindingRow {
   index: number
   filePath: string
+  uri?: vscode.Uri
   displayPath: string
   line: number
   column: number
@@ -97,6 +98,7 @@ export function buildFindingRows(
       const meta = (issue.metadata ?? {}) as Record<string, unknown>
       rows.push({
         filePath,
+        uri: issue.documentUri ?? fr.uri,
         displayPath: display.replace(/\\/g, '/'),
         line: issue.line ?? issue.location?.startLine ?? 1,
         column: issue.column ?? issue.location?.startColumn ?? 0,
@@ -190,7 +192,7 @@ export class FindingsPanel {
     if (!row || !row.filePath) return
     await vscode.commands.executeCommand(
       'jokalala-code-analysis.goToIssue',
-      vscode.Uri.file(row.filePath),
+      row.uri ?? vscode.Uri.file(row.filePath),
       row.line,
       row.column
     )

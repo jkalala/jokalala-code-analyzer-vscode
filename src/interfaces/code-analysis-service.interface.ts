@@ -1,3 +1,4 @@
+import type { Uri } from 'vscode'
 /**
  * Enhanced Code Analysis Service Interface
  * Provides code analysis with queue management, retry logic, and cancellation support
@@ -76,6 +77,7 @@ export interface AnalysisOptions {
   useCache?: boolean
   /** File path/name, used for custom-rule language-applicability checks */
   filePath?: string
+  documentUri?: Uri
 }
 
 export interface ProjectAnalysisOptions extends AnalysisOptions {
@@ -87,6 +89,7 @@ export interface ProjectAnalysisOptions extends AnalysisOptions {
 
 export interface ProjectFile {
   path: string
+  uri?: Uri
   content: string
   language: string
 }
@@ -118,6 +121,7 @@ export interface ProjectAnalysisResult extends AnalysisResult {
 }
 
 export interface FileAnalysisResult {
+  uri?: Uri
   /** Relative path to the file */
   filePath: string
   /** Issues found in this file */
@@ -129,6 +133,7 @@ export interface FileAnalysisResult {
 }
 
 export interface Issue {
+  documentUri?: Uri
   id?: string
   ruleId?: string
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info'
