@@ -152,7 +152,7 @@ export async function activate(context: vscode.ExtensionContext) {
     await authService.initialize()
 
     // Register URI handler for VS Code deep-link callbacks:
-    //   vscode://jokalala.code-analyzer/auth?token=<jwt>
+    //   vscode://jokalala.jokalala-code-analysis/auth?code=<code>&state=<state>
     //   vscode://jokalala.code-analyzer/apply-patch?proposalId=<id>   (Dev Chat Accept)
     //   vscode://jokalala.code-analyzer/hydrate?path=<relative path>  (Dev Chat Hydrate)
     context.subscriptions.push(
